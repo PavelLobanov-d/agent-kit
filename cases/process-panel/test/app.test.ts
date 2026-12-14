@@ -5,6 +5,7 @@ import React from 'react';
 import { render } from 'ink-testing-library';
 import { App } from '../src/app.ts';
 import type { RunningProject } from '../src/discovery.ts';
+import { poll, sleep } from './poll.ts';
 
 const h = React.createElement;
 const ROOT = 'C:\\Projects';
@@ -12,6 +13,18 @@ const ROOT = 'C:\\Projects';
 function todayAt(hours: number, minutes: number): Date {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes);
+}
+
+function daysAgoAt(daysAgo: number, hours: number, minutes: number): Date {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, hours, minutes);
+}
+
+function formatOldStart(date: Date): string {
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return `${day}.${month} ${time}`;
 }
 
 function project(overrides: Partial<RunningProject>): RunningProject {
@@ -28,7 +41,7 @@ function project(overrides: Partial<RunningProject>): RunningProject {
 interface PanelOptions {
   projects?: RunningProject[];
   loadProjects?: (root: string) => Promise<RunningProject[]>;
-  stopProject?: (pid: number) => Promise<void>;
+  stopProcessTree?: (pid: number) => Promise<void>;
 }
 
 function renderPanel(t: TestContext, options: PanelOptions) {
@@ -36,12 +49,12 @@ function renderPanel(t: TestContext, options: PanelOptions) {
   const loadProjects =
     options.loadProjects ??
     (async () => options.projects ?? []);
-  const stopProject = async (pid: number) => {
+  const stopProcessTree = async (pid: number) => {
     stopCalls.push(pid);
-    await options.stopProject?.(pid);
+    await options.stopProcessTree?.(pid);
   };
 
-  const view = render(h(App, { root: ROOT, loadProjects, stopProject }));
+  const view = render(h(App, { root: ROOT, loadProjects, stopProcessTree }));
   t.after(() => view.unmount());
 
   return { view, stopCalls };
@@ -56,29 +69,24 @@ async function waitFor(
   predicate: (text: string) => boolean,
   timeoutMs = 2000,
 ): Promise<string> {
-  const started = Date.now();
-  for (;;) {
-    const text = frameText(view);
-    if (predicate(text)) return text;
-    if (Date.now() - started > timeoutMs) {
-      assert.fail(`Условие не выполнено за ${timeoutMs} мс. Последний кадр:\n${text}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  return poll(
+    () => {
+      const text = frameText(view);
+      return predicate(text) ? text : undefined;
+    },
+    {
+      timeoutMs,
+      timeoutMessage: () =>
+        `Условие не выполнено за ${timeoutMs} мс. Последний кадр:\n${frameText(view)}`,
+    },
+  );
 }
 
-async function waitUntil(
-  predicate: () => boolean,
-  description: string,
-  timeoutMs = 2000,
-): Promise<void> {
-  const started = Date.now();
-  while (!predicate()) {
-    if (Date.now() - started > timeoutMs) {
-      assert.fail(`Не дождались: ${description} за ${timeoutMs} мс`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+function waitForStopCall(stopCalls: number[]): Promise<boolean> {
+  return poll(
+    () => (stopCalls.length > 0 ? true : undefined),
+    { timeoutMessage: () => 'Не дождались: вызов операции Остановки за 2000 мс' },
+  );
 }
 
 const DOWN_ARROW = '\u001B[B';
@@ -86,11 +94,12 @@ const ESCAPE = '\u001B';
 const ENTER = '\r';
 
 async function press(view: ReturnType<typeof render>, input: string): Promise<void> {
+  await sleep(20);
   view.stdin.write(input);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await sleep(50);
 }
 
-function twoProjects(): RunningProject[] {
+function twoProjects(oldStartedAt = daysAgoAt(1, 7, 8)): RunningProject[] {
   return [
     project({
       pid: 4100,
@@ -104,17 +113,21 @@ function twoProjects(): RunningProject[] {
       absolutePath: 'C:\\Projects\\apps\\api',
       relativePath: 'apps/api',
       ports: [4000],
-      startedAt: new Date(2024, 2, 4, 7, 8),
+      startedAt: oldStartedAt,
     }),
   ];
 }
 
 test('Строки фикстуры видны с путём, PID, портами и временем старта', async (t) => {
-  const { view } = renderPanel(t, { projects: twoProjects() });
+  const oldStartedAt = daysAgoAt(1, 7, 8);
+  const { view } = renderPanel(t, { projects: twoProjects(oldStartedAt) });
 
   const text = await waitFor(view, (frame) => frame.includes('apps/web'));
   assert.match(text, /apps\/web\s+4100\s+3000, 3001\s+09:05/);
-  assert.match(text, /apps\/api\s+4200\s+4000\s+04\.03 07:08/);
+  const oldRow = text.split('\n').find((line) => line.includes('apps/api'));
+  assert.ok(oldRow, `Строка apps/api не найдена:\n${text}`);
+  assert.match(oldRow, /\s4200\s+4000\s/);
+  assert.ok(oldRow.trimEnd().endsWith(formatOldStart(oldStartedAt)));
 });
 
 test('k показывает подтверждение Остановки выбранной Строки', async (t) => {
@@ -137,7 +150,7 @@ test('второй k подтверждает Остановку и вызыва
   await waitFor(view, (frame) => frame.includes('apps/api: k или Enter'));
   await press(view, 'k');
 
-  await waitUntil(() => stopCalls.length > 0, 'вызов операции Остановки');
+  await waitForStopCall(stopCalls);
   assert.deepEqual(stopCalls, [4200]);
 });
 
@@ -149,7 +162,7 @@ test('Enter подтверждает Остановку и вызывает оп
   await waitFor(view, (frame) => frame.includes('apps/web: k или Enter'));
   await press(view, ENTER);
 
-  await waitUntil(() => stopCalls.length > 0, 'вызов операции Остановки');
+  await waitForStopCall(stopCalls);
   assert.deepEqual(stopCalls, [4100]);
 });
 
@@ -162,7 +175,7 @@ test('Esc отменяет подтверждение без вызова опе
   await press(view, ESCAPE);
 
   await waitFor(view, (frame) => !frame.includes('k или Enter — остановить'));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await sleep(50);
   assert.deepEqual(stopCalls, []);
 });
 
@@ -199,7 +212,7 @@ test('после успешной Остановки панель показыв
   let projects = [project({ pid: 4100, relativePath: 'apps/web' })];
   const { view } = renderPanel(t, {
     loadProjects: async () => projects,
-    stopProject: async (pid) => {
+    stopProcessTree: async (pid) => {
       projects = projects.filter((item) => item.pid !== pid);
     },
   });
