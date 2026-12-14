@@ -1,7 +1,6 @@
 ﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
-import { discover, type RunningProject } from './discovery.ts';
-import { stopProcessTree } from './kill.ts';
+import type { RunningProject } from './discovery.ts';
 
 const h = React.createElement;
 
@@ -34,10 +33,12 @@ function formatClock(date: Date): string {
 
 export interface AppProps {
   root: string;
+  loadProjects: (root: string) => Promise<RunningProject[]>;
+  stopProcessTree: (pid: number) => Promise<void>;
 }
 
 export function App(props: AppProps) {
-  const { root } = props;
+  const { root, loadProjects, stopProcessTree } = props;
   const { exit } = useApp();
 
   const projectsState = useState<RunningProject[]>([]);
@@ -71,7 +72,7 @@ export function App(props: AppProps) {
     loading.current = true;
 
     try {
-      const next = await discover(root);
+      const next = await loadProjects(root);
       setProjects(next);
       setError(null);
       setUpdatedAt(new Date());
@@ -80,7 +81,7 @@ export function App(props: AppProps) {
     } finally {
       loading.current = false;
     }
-  }, [root, setError, setProjects, setUpdatedAt]);
+  }, [root, loadProjects, setError, setProjects, setUpdatedAt]);
 
   useEffect(() => {
     void refresh();
@@ -126,7 +127,7 @@ export function App(props: AppProps) {
 
       await refresh();
     },
-    [refresh, setConfirmPid, setMessage],
+    [refresh, stopProcessTree, setConfirmPid, setMessage],
   );
 
   useInput((input, key) => {
