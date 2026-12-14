@@ -2,38 +2,38 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export interface PollTimeoutContext<T> {
-  lastValue: T | undefined;
+export const DEFAULT_TIMEOUT_MS = 2000;
+
+export interface PollTimeoutContext {
   lastError: unknown;
 }
 
 export interface PollOptions<T> {
   timeoutMs?: number;
   intervalMs?: number;
-  timeoutMessage: (context: PollTimeoutContext<T>) => string;
+  timeoutMessage: (context: PollTimeoutContext) => string;
 }
 
 export async function poll<T>(
   attempt: () => T | undefined | Promise<T | undefined>,
   options: PollOptions<T>,
 ): Promise<T> {
-  const timeoutMs = options.timeoutMs ?? 2000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const intervalMs = options.intervalMs ?? 20;
   const started = Date.now();
-  let lastValue: T | undefined;
   let lastError: unknown;
 
   for (;;) {
     try {
-      lastValue = await attempt();
+      const value = await attempt();
       lastError = undefined;
-      if (lastValue !== undefined) return lastValue;
+      if (value !== undefined) return value;
     } catch (error) {
       lastError = error;
     }
 
     if (Date.now() - started > timeoutMs) {
-      throw new Error(options.timeoutMessage({ lastValue, lastError }));
+      throw new Error(options.timeoutMessage({ lastError }));
     }
     await sleep(intervalMs);
   }

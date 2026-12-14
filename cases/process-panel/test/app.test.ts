@@ -5,7 +5,7 @@ import React from 'react';
 import { render } from 'ink-testing-library';
 import { App } from '../src/app.ts';
 import type { RunningProject } from '../src/discovery.ts';
-import { poll, sleep } from './poll.ts';
+import { DEFAULT_TIMEOUT_MS, poll, sleep } from './poll.ts';
 
 const h = React.createElement;
 const ROOT = 'C:\\Projects';
@@ -20,6 +20,7 @@ function daysAgoAt(daysAgo: number, hours: number, minutes: number): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, hours, minutes);
 }
 
+// Намеренно независимый оракул формата даты, а не дубль продакшен-кода.
 function formatOldStart(date: Date): string {
   const day = String(date.getDate()).padStart(2, '0');
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -75,7 +76,7 @@ function frameText(view: ReturnType<typeof render>): string {
 async function waitFor(
   view: ReturnType<typeof render>,
   predicate: (text: string) => boolean,
-  timeoutMs = 2000,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<string> {
   return poll(
     () => {
@@ -93,7 +94,7 @@ async function waitFor(
 function waitForStopCall(stopCalls: number[]): Promise<boolean> {
   return poll(
     () => (stopCalls.length > 0 ? true : undefined),
-    { timeoutMessage: () => 'Не дождались: вызов операции Остановки за 2000 мс' },
+    { timeoutMessage: () => `Не дождались: вызов операции Остановки за ${DEFAULT_TIMEOUT_MS} мс` },
   );
 }
 

@@ -11,6 +11,7 @@ import { poll } from '../poll.ts';
 
 const RELATIVE_PATH = 'apps/demo';
 const WAIT_TIMEOUT_MS = 20_000;
+const WAIT_INTERVAL_MS = 100;
 
 interface FixtureState {
   port: number;
@@ -92,8 +93,27 @@ async function createFixtureProject(root: string): Promise<string> {
   return projectDir;
 }
 
-function isRow(candidate: RunningProject, row: RunningProject): boolean {
+function isSameProject(candidate: RunningProject, row: RunningProject): boolean {
   return candidate.pid === row.pid || candidate.relativePath === row.relativePath;
+}
+
+function formatDiscoveryError(lastError: unknown): string {
+  return lastError instanceof Error ? `\nОшибка обнаружения: ${lastError.message}` : '';
+}
+
+async function waitUntil(
+  check: () => boolean | Promise<boolean>,
+  message: string | ((lastError: unknown) => string),
+): Promise<void> {
+  await poll(
+    async () => ((await check()) ? true : undefined),
+    {
+      timeoutMs: WAIT_TIMEOUT_MS,
+      intervalMs: WAIT_INTERVAL_MS,
+      timeoutMessage: ({ lastError }) =>
+        typeof message === 'string' ? message : message(lastError),
+    },
+  );
 }
 
 async function waitForFixtureState(
@@ -114,7 +134,7 @@ async function waitForFixtureState(
     },
     {
       timeoutMs: WAIT_TIMEOUT_MS,
-      intervalMs: 100,
+      intervalMs: WAIT_INTERVAL_MS,
       timeoutMessage: () =>
         `Фикстура не записала порт за ${WAIT_TIMEOUT_MS} мс\nВывод dev-сервера:\n${describeOutput()}`,
     },
@@ -137,10 +157,8 @@ async function waitForRow(
     {
       timeoutMs: WAIT_TIMEOUT_MS,
       intervalMs: 300,
-      timeoutMessage: ({ lastError }) => {
-        const details = lastError instanceof Error ? `\nОшибка обнаружения: ${lastError.message}` : '';
-        return `Строка ${RELATIVE_PATH} с портом ${port} не найдена за ${WAIT_TIMEOUT_MS} мс${details}\nВывод dev-сервера:\n${describeOutput()}`;
-      },
+      timeoutMessage: ({ lastError }) =>
+        `Строка ${RELATIVE_PATH} с портом ${port} не найдена за ${WAIT_TIMEOUT_MS} мс${formatDiscoveryError(lastError)}\nВывод dev-сервера:\n${describeOutput()}`,
     },
   );
 }
@@ -207,59 +225,35 @@ test(
 
     await stopProcessTree(row.pid);
 
-    await poll(
+    await waitUntil(
       async () => {
         const remaining = await discover(root);
-        return remaining.some((candidate) => isRow(candidate, row)) ? undefined : true;
+        return !remaining.some((candidate) => isSameProject(candidate, row));
       },
-      {
-        timeoutMs: WAIT_TIMEOUT_MS,
-        intervalMs: 200,
-        timeoutMessage: ({ lastError }) => {
-          const details = lastError instanceof Error ? `\nОшибка обнаружения: ${lastError.message}` : '';
-          return `Строка осталась после Остановки за ${WAIT_TIMEOUT_MS} мс${details}`;
-        },
-      },
+      (lastError) =>
+        `Строка осталась после Остановки за ${WAIT_TIMEOUT_MS} мс${formatDiscoveryError(lastError)}`,
     );
     const remaining = await discover(root);
     assert.equal(
-      remaining.some((candidate) => isRow(candidate, row)),
+      remaining.some((candidate) => isSameProject(candidate, row)),
       false,
       `Строка осталась после Остановки: ${JSON.stringify(remaining)}`,
     );
-    await poll(
-      async () => ((await isPortFree(state.port)) ? true : undefined),
-      {
-        timeoutMs: WAIT_TIMEOUT_MS,
-        intervalMs: 100,
-        timeoutMessage: () => `Порт ${state.port} не освободился за ${WAIT_TIMEOUT_MS} мс`,
-      },
+    await waitUntil(
+      () => isPortFree(state.port),
+      `Порт ${state.port} не освободился за ${WAIT_TIMEOUT_MS} мс`,
     );
-    await poll(
-      () => (isProcessAlive(row.pid) ? undefined : true),
-      {
-        timeoutMs: WAIT_TIMEOUT_MS,
-        intervalMs: 100,
-        timeoutMessage: () => `Процесс ${row.pid} не завершился за ${WAIT_TIMEOUT_MS} мс`,
-      },
+    await waitUntil(
+      () => !isProcessAlive(row.pid),
+      `Процесс ${row.pid} не завершился за ${WAIT_TIMEOUT_MS} мс`,
     );
-    await poll(
-      () => (isProcessAlive(state.childPid) ? undefined : true),
-      {
-        timeoutMs: WAIT_TIMEOUT_MS,
-        intervalMs: 100,
-        timeoutMessage: () =>
-          `Дочерний процесс ${state.childPid} не завершился за ${WAIT_TIMEOUT_MS} мс`,
-      },
+    await waitUntil(
+      () => !isProcessAlive(state.childPid),
+      `Дочерний процесс ${state.childPid} не завершился за ${WAIT_TIMEOUT_MS} мс`,
     );
-    await poll(
-      () => (child.exitCode !== null || child.signalCode !== null ? true : undefined),
-      {
-        timeoutMs: WAIT_TIMEOUT_MS,
-        intervalMs: 100,
-        timeoutMessage: () =>
-          `Обёртка cmd → npm не завершилась за ${WAIT_TIMEOUT_MS} мс`,
-      },
+    await waitUntil(
+      () => child.exitCode !== null || child.signalCode !== null,
+      `Обёртка cmd → npm не завершилась за ${WAIT_TIMEOUT_MS} мс`,
     );
   },
 );
