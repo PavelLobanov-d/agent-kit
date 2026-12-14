@@ -1,6 +1,8 @@
 ﻿import React from 'react';
 import { render } from 'ink';
 import { App } from './app.ts';
+import { discover } from './discovery.ts';
+import { stopProcessTree } from './kill.ts';
 
 const DEFAULT_ROOT = 'C:\\Users\\ploba\\source\\repos';
 
@@ -17,4 +19,10 @@ if (!process.stdin.isTTY) {
   process.exit(1);
 }
 
-render(React.createElement(App, { root: parseRoot(process.argv.slice(2)) }));
+render(
+  React.createElement(App, {
+    root: parseRoot(process.argv.slice(2)),
+    loadProjects: discover,
+    stopProject: stopProcessTree,
+  }),
+);
