@@ -23,6 +23,6 @@ render(
   React.createElement(App, {
     root: parseRoot(process.argv.slice(2)),
     loadProjects: discover,
-    stopProject: stopProcessTree,
+    stopProcessTree,
   }),
 );

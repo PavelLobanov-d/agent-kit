@@ -34,11 +34,11 @@ function formatClock(date: Date): string {
 export interface AppProps {
   root: string;
   loadProjects: (root: string) => Promise<RunningProject[]>;
-  stopProject: (pid: number) => Promise<void>;
+  stopProcessTree: (pid: number) => Promise<void>;
 }
 
 export function App(props: AppProps) {
-  const { root, loadProjects, stopProject } = props;
+  const { root, loadProjects, stopProcessTree } = props;
   const { exit } = useApp();
 
   const projectsState = useState<RunningProject[]>([]);
@@ -119,7 +119,7 @@ export function App(props: AppProps) {
       setMessage(null);
 
       try {
-        await stopProject(project.pid);
+        await stopProcessTree(project.pid);
         setMessage(`Остановлено: ${project.relativePath}`);
       } catch (cause) {
         setMessage(`Не удалось остановить: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -127,7 +127,7 @@ export function App(props: AppProps) {
 
       await refresh();
     },
-    [refresh, stopProject, setConfirmPid, setMessage],
+    [refresh, stopProcessTree, setConfirmPid, setMessage],
   );
 
   useInput((input, key) => {
