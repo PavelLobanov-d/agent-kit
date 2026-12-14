@@ -1,3 +1,14 @@
+# AgentKit
+
+Общий harness для проектов: корень задаёт skills, настройки и pipeline, общие для
+всех проектов.
+
+## Кейсы
+
+Работа ведётся кейсами. Один кейс — одна папка в `cases/`, со своим словарём
+(`GLOSSARY.md`) и своим обсуждением (`docs/`). Текущий кейс:
+`cases/process-panel/`.
+
 ## Agent skills
 
 ### Issue tracker
@@ -10,4 +21,4 @@ Five canonical triage roles use the default label strings. See `docs/agents/tria
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Multi-context: each case under `cases/` has its own `GLOSSARY.md`. See `docs/agents/domain.md`.
