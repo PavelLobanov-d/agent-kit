@@ -5,7 +5,7 @@ import React from 'react';
 import { render } from 'ink-testing-library';
 import { App } from '../src/app.ts';
 import type { RunningProject } from '../src/discovery.ts';
-import { poll, sleep } from './poll.ts';
+import { DEFAULT_TIMEOUT_MS, poll, sleep } from './poll.ts';
 
 const h = React.createElement;
 const ROOT = 'C:\\Projects';
@@ -20,6 +20,7 @@ function daysAgoAt(daysAgo: number, hours: number, minutes: number): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, hours, minutes);
 }
 
+// Намеренно независимый оракул формата даты, а не дубль продакшен-кода.
 function formatOldStart(date: Date): string {
   const day = String(date.getDate()).padStart(2, '0');
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -42,6 +43,7 @@ interface PanelOptions {
   projects?: RunningProject[];
   loadProjects?: (root: string) => Promise<RunningProject[]>;
   stopProcessTree?: (pid: number) => Promise<void>;
+  confirmTimeoutMs?: number;
 }
 
 function renderPanel(t: TestContext, options: PanelOptions) {
@@ -54,7 +56,14 @@ function renderPanel(t: TestContext, options: PanelOptions) {
     await options.stopProcessTree?.(pid);
   };
 
-  const view = render(h(App, { root: ROOT, loadProjects, stopProcessTree }));
+  const view = render(
+    h(App, {
+      root: ROOT,
+      loadProjects,
+      stopProcessTree,
+      confirmTimeoutMs: options.confirmTimeoutMs,
+    }),
+  );
   t.after(() => view.unmount());
 
   return { view, stopCalls };
@@ -67,7 +76,7 @@ function frameText(view: ReturnType<typeof render>): string {
 async function waitFor(
   view: ReturnType<typeof render>,
   predicate: (text: string) => boolean,
-  timeoutMs = 2000,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<string> {
   return poll(
     () => {
@@ -85,7 +94,7 @@ async function waitFor(
 function waitForStopCall(stopCalls: number[]): Promise<boolean> {
   return poll(
     () => (stopCalls.length > 0 ? true : undefined),
-    { timeoutMessage: () => 'Не дождались: вызов операции Остановки за 2000 мс' },
+    { timeoutMessage: () => `Не дождались: вызов операции Остановки за ${DEFAULT_TIMEOUT_MS} мс` },
   );
 }
 
@@ -180,13 +189,18 @@ test('Esc отменяет подтверждение без вызова опе
 });
 
 test('подтверждение истекает само по таймауту без вызова операции Остановки', async (t) => {
-  const { view, stopCalls } = renderPanel(t, { projects: twoProjects() });
+  const confirmTimeoutMs = 150;
+  const { view, stopCalls } = renderPanel(t, { projects: twoProjects(), confirmTimeoutMs });
   await waitFor(view, (frame) => frame.includes('apps/web'));
 
   await press(view, 'k');
   await waitFor(view, (frame) => frame.includes('apps/web: k или Enter'));
 
-  await waitFor(view, (frame) => !frame.includes('k или Enter — остановить'), 4500);
+  await waitFor(
+    view,
+    (frame) => !frame.includes('k или Enter — остановить'),
+    confirmTimeoutMs + 500,
+  );
   assert.deepEqual(stopCalls, []);
 });
 
@@ -223,4 +237,73 @@ test('после успешной Остановки панель показыв
   await press(view, 'k');
 
   await waitFor(view, (frame) => frame.includes('Остановлено: apps/web'));
+});
+
+test('ошибка загрузки в подвале важнее сообщения об успешной Остановке', async (t) => {
+  let loads = 0;
+  let projects = [project({ pid: 4100, relativePath: 'apps/web' })];
+  const { view } = renderPanel(t, {
+    loadProjects: async () => {
+      loads += 1;
+      if (loads === 1) return projects;
+      throw new Error('Список недоступен');
+    },
+    stopProcessTree: async (pid) => {
+      projects = projects.filter((item) => item.pid !== pid);
+    },
+  });
+  await waitFor(view, (frame) => frame.includes('apps/web'));
+
+  await press(view, 'k');
+  await waitFor(view, (frame) => frame.includes('apps/web: k или Enter'));
+  await press(view, 'k');
+
+  const text = await waitFor(view, (frame) => frame.includes('Ошибка: Список недоступен'));
+  const footer = text.trimEnd().split('\n').at(-1) ?? '';
+  assert.equal(footer, 'Ошибка: Список недоступен');
+});
+
+test('обновление, пропущенное во время загрузки, выполняется после неё без наложения', async (t) => {
+  let projects = [project({ pid: 4100, relativePath: 'apps/web' })];
+  const stale = projects;
+  let releaseInFlight!: (rows: RunningProject[]) => void;
+  const inFlight = new Promise<RunningProject[]>((resolve) => {
+    releaseInFlight = resolve;
+  });
+  let loads = 0;
+  let active = 0;
+  let maxActive = 0;
+
+  const { view } = renderPanel(t, {
+    loadProjects: async () => {
+      loads += 1;
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      try {
+        if (loads === 1) return projects;
+        if (loads === 2) return await inFlight;
+        return projects;
+      } finally {
+        active -= 1;
+      }
+    },
+    stopProcessTree: async (pid) => {
+      projects = projects.filter((item) => item.pid !== pid);
+    },
+  });
+  await waitFor(view, (frame) => frame.includes('apps/web'));
+
+  await press(view, 'r');
+  await press(view, 'k');
+  await waitFor(view, (frame) => frame.includes('apps/web: k или Enter'));
+  await press(view, 'k');
+
+  releaseInFlight(stale);
+  const text = await waitFor(
+    view,
+    (frame) => frame.includes('Запущенных проектов нет'),
+    1000,
+  );
+  assert.match(text, /Остановлено: apps\/web/);
+  assert.equal(maxActive, 1);
 });

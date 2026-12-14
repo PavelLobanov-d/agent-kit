@@ -5,7 +5,7 @@ import type { RunningProject } from './discovery.ts';
 const h = React.createElement;
 
 const REFRESH_MS = 2000;
-const CONFIRM_MS = 3000;
+const DEFAULT_CONFIRM_MS = 3000;
 const MIN_PATH_WIDTH = 24;
 const MAX_PATH_WIDTH = 56;
 
@@ -35,10 +35,11 @@ export interface AppProps {
   root: string;
   loadProjects: (root: string) => Promise<RunningProject[]>;
   stopProcessTree: (pid: number) => Promise<void>;
+  confirmTimeoutMs?: number;
 }
 
 export function App(props: AppProps) {
-  const { root, loadProjects, stopProcessTree } = props;
+  const { root, loadProjects, stopProcessTree, confirmTimeoutMs = DEFAULT_CONFIRM_MS } = props;
   const { exit } = useApp();
 
   const projectsState = useState<RunningProject[]>([]);
@@ -65,22 +66,37 @@ export function App(props: AppProps) {
   const updatedAt = updatedState[0];
   const setUpdatedAt = updatedState[1];
 
-  const loading = useRef(false);
+  const refreshPromise = useRef<Promise<void> | null>(null);
+  const refreshQueued = useRef(false);
 
-  const refresh = useCallback(async () => {
-    if (loading.current) return;
-    loading.current = true;
-
-    try {
-      const next = await loadProjects(root);
-      setProjects(next);
-      setError(null);
-      setUpdatedAt(new Date());
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      loading.current = false;
+  const refresh = useCallback(async (): Promise<void> => {
+    if (refreshPromise.current) {
+      refreshQueued.current = true;
+      return refreshPromise.current;
     }
+
+    const run = (async () => {
+      await Promise.resolve();
+      try {
+        for (;;) {
+          refreshQueued.current = false;
+          try {
+            const next = await loadProjects(root);
+            setProjects(next);
+            setError(null);
+            setUpdatedAt(new Date());
+          } catch (cause) {
+            setError(cause instanceof Error ? cause.message : String(cause));
+          }
+          if (!refreshQueued.current) break;
+        }
+      } finally {
+        refreshPromise.current = null;
+      }
+    })();
+
+    refreshPromise.current = run;
+    return run;
   }, [root, loadProjects, setError, setProjects, setUpdatedAt]);
 
   useEffect(() => {
@@ -105,9 +121,9 @@ export function App(props: AppProps) {
 
   useEffect(() => {
     if (confirmPid === null) return;
-    const timer = setTimeout(() => setConfirmPid(null), CONFIRM_MS);
+    const timer = setTimeout(() => setConfirmPid(null), confirmTimeoutMs);
     return () => clearTimeout(timer);
-  }, [confirmPid, setConfirmPid]);
+  }, [confirmPid, confirmTimeoutMs, setConfirmPid]);
 
   const selectedIndex = projects.findIndex((project) => project.pid === selectedPid);
   const current = selectedIndex >= 0 ? projects[selectedIndex] : undefined;
@@ -179,8 +195,8 @@ export function App(props: AppProps) {
   let footer = '↑↓ выбор · k остановить · r обновить · q выход';
   if (updatedAt) footer = `${footer} · обновлено ${formatClock(updatedAt)}`;
   if (pending) footer = `${pending.relativePath}: k или Enter — остановить, Esc — отмена`;
-  else if (message) footer = message;
   else if (error) footer = `Ошибка: ${error}`;
+  else if (message) footer = message;
 
   const rows =
     projects.length === 0
