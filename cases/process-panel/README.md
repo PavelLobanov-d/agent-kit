@@ -25,6 +25,17 @@ npm start -- --root D:\work
 
 Список обновляется каждые 2 секунды.
 
+## Тесты
+
+```powershell
+npm test
+npm run test:integration
+npm run typecheck
+```
+
+`npm test` проверяет панель на фикстурах. `npm run test:integration` поднимает
+настоящий `npm run dev` во временном проекте и проверяет обнаружение и остановку.
+
 ## Что попадает в список
 
 Проект считается запущенным, если процесс `node.exe` слушает TCP-порт, имеет
